@@ -43,14 +43,16 @@ policy is in [SECURITY.md](SECURITY.md).
 
 ## Transaction anatomy
 
-Accounts are grouped into v0 transactions of up to 22 "slots" (an empty
-account uses 1, an account that is burned first uses 3), with a serialized
-size check against the 1,232-byte limit. Each transaction contains:
+Accounts are grouped into v0 transactions of up to 15 "slots" (an empty
+account uses 1, an account that is burned first uses 3), and no transaction
+is larger than 976 bytes: 256 bytes under the 1,232-byte limit stay free for
+security instructions a wallet may add before signing. Each transaction contains:
 
-1. `ComputeBudget.setComputeUnitLimit`: the simulated units, padded.
-2. `ComputeBudget.setComputeUnitPrice`: the 75th percentile of recent
-   prioritization fees for the touched accounts, clamped to 1,000–500,000
-   micro-lamports.
+1. `ComputeBudget.setComputeUnitLimit`: the simulated units, padded by 15%
+   plus 20,000 units of room for wallet-added instructions.
+2. `ComputeBudget.setComputeUnitPrice`: the RPC's "high" priority-fee
+   estimate when it offers one (Helius), otherwise the 75th percentile of
+   recent prioritization fees, clamped to 10,000–500,000 micro-lamports.
 3. For each selected account, in order:
    - empty token account: `closeAccount` (destination = owner, authority = owner);
    - dust or a token the user picked: `burnChecked` for the exact scanned
@@ -69,7 +71,7 @@ they succeed.
 
 ## Fee
 
-- **5% of the rent each transaction returns** (`FEE_BPS = 500` in
+- **3.5% of the rent each transaction returns** (`FEE_BPS = 350` in
   [`lib/config.ts`](lib/config.ts)), rounded down to the lamport.
 - No fee on compressed-NFT burns, which return no rent.
 - Fee wallet:
@@ -122,6 +124,10 @@ threshold in `VALUE_THRESHOLD_USD` in [`lib/config.ts`](lib/config.ts).
 3. **Before the signature prompt.** Every transaction is rebuilt with a fresh
    blockhash and simulated again. A transaction that fails either simulation
    never reaches the wallet.
+4. **One transaction per prompt.** The wallet is asked to sign one complete
+   transaction at a time (sign, send, confirm, then the next), never a bulk
+   request. If the user stops, confirmed transactions stay done and the rest
+   are reported as not sent.
 
 ## Privacy
 
