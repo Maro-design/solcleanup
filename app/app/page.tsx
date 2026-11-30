@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/seo";
 import { AppGate } from "./AppGate";
+import { WalletWarningNotice } from "@/components/app/WalletWarningNotice";
 
 export const metadata: Metadata = pageMetadata({
   title: "Dashboard",
@@ -13,6 +14,7 @@ export default function AppPage() {
   return (
     <>
       <main id="main" className="mx-auto min-h-dvh max-w-[1200px] px-6 pb-48 pt-16">
+        <WalletWarningNotice />
         <AppGate />
       </main>
     </>
