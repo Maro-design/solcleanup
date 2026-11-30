@@ -2,12 +2,13 @@ import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { FooterWordmark } from "./FooterWordmark";
-import { FEE_WALLET, GITHUB_URL, VALUE_THRESHOLD_USD, X_URL, solscanAccount } from "@/lib/config";
+import { DISCORD_URL, FEE_WALLET, GITHUB_URL, VALUE_THRESHOLD_USD, X_URL, solscanAccount } from "@/lib/config";
 
 export function Footer() {
   const social = [
     { label: "GitHub", href: GITHUB_URL },
     { label: "X", href: X_URL },
+    { label: "Discord", href: DISCORD_URL },
   ].filter((s) => s.href);
 
   return (
