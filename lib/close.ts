@@ -38,9 +38,11 @@ import {
   PRIORITY_FEE_MAX,
   PRIORITY_FEE_MIN,
   PRIORITY_FEE_PERCENTILE,
+  TOKEN_PROGRAM_ID,
+  TX_BYTES_HEADROOM,
   VALUE_THRESHOLD_USD,
 } from "./config";
-import { decodeError } from "./errors";
+import { decodeError, isUserRejection } from "./errors";
 import { feeFor, type ScannedAccount } from "./scan";
 import { createBurnNftInstruction } from "./nft";
 import { createBurnCnftInstruction, fetchCnftProof } from "./cnft";
@@ -125,6 +127,8 @@ const feeWallet = new PublicKey(FEE_WALLET);
 
 const slotCost = (a: ScannedAccount) => (a.kind === "token" ? (a.burn ? BURN_SLOT_COST : 1) : BURN_SLOT_COST);
 const MAX_TX_BYTES = 1232;
+/** Largest transaction we build: the hard limit minus room for wallet-added instructions. */
+const TX_BYTE_BUDGET = MAX_TX_BYTES - TX_BYTES_HEADROOM;
 const DUMMY_BLOCKHASH = "11111111111111111111111111111111";
 
 const toBatch = (slice: ScannedAccount[], index: number, referrer?: string): Batch =>
@@ -142,7 +146,8 @@ function txSize(owner: PublicKey, slice: ScannedAccount[], referrer?: string): n
 
 /**
  * Split selected accounts into transactions: at most MAX_CLOSES_PER_TX slots
- * (burns cost more) and, when the owner is known, never over 1232 bytes.
+ * (burns cost more) and, when the owner is known, never over 1232 bytes minus
+ * TX_BYTES_HEADROOM (an account too large for that on its own still goes alone).
  * Without an owner (UI estimates) only the slot cap applies.
  */
 export function makeBatches(accounts: ScannedAccount[], owner?: PublicKey, referrer?: string): Batch[] {
@@ -152,7 +157,7 @@ export function makeBatches(accounts: ScannedAccount[], owner?: PublicKey, refer
   let used = 0;
   for (const a of closable) {
     const tooMany = used + slotCost(a) > MAX_CLOSES_PER_TX;
-    const tooBig = owner !== undefined && current.length > 0 && txSize(owner, [...current, a], referrer) > MAX_TX_BYTES;
+    const tooBig = owner !== undefined && current.length > 0 && txSize(owner, [...current, a], referrer) > TX_BYTE_BUDGET;
     if ((tooMany || tooBig) && current.length > 0) {
       groups.push(current);
       current = [];
@@ -240,13 +245,33 @@ function compile(owner: PublicKey, ixs: TransactionInstruction[], blockhash: str
  * fees for the accounts we write to, clamped to sane bounds.
  */
 export async function estimatePriorityFee(connection: Connection, writable: PublicKey[]): Promise<number> {
+  const clamp = (n: number) => Math.min(PRIORITY_FEE_MAX, Math.max(PRIORITY_FEE_MIN, Math.ceil(n)));
+  // 1. The RPC's own estimate for these accounts, when it has one (Helius).
   try {
-    const recent = await connection.getRecentPrioritizationFees({ lockedWritableAccounts: writable.slice(0, 128) });
-    const fees = recent.map((f) => f.prioritizationFee).filter((f) => f > 0).sort((a, b) => a - b);
-    if (fees.length === 0) return PRIORITY_FEE_MIN;
-    const idx = Math.min(fees.length - 1, Math.floor(fees.length * PRIORITY_FEE_PERCENTILE));
-    const pick = fees[idx] ?? PRIORITY_FEE_MIN;
-    return Math.min(PRIORITY_FEE_MAX, Math.max(PRIORITY_FEE_MIN, pick));
+    const res = await fetch(connection.rpcEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "solcleanup-fee",
+        method: "getPriorityFeeEstimate",
+        params: [{ accountKeys: [TOKEN_PROGRAM_ID, ...writable.slice(0, 20).map((k) => k.toBase58())], options: { priorityLevel: "High" } }],
+      }),
+    });
+    const json = (await res.json()) as { result?: { priorityFeeEstimate?: number } };
+    const estimate = json.result?.priorityFeeEstimate;
+    if (typeof estimate === "number" && Number.isFinite(estimate) && estimate > 0) return clamp(estimate);
+  } catch {
+    /* not supported by this RPC: fall through */
+  }
+  // 2. Recent fees on these accounts, else across the network.
+  try {
+    const pick = async (accounts?: PublicKey[]) => {
+      const recent = await connection.getRecentPrioritizationFees(accounts ? { lockedWritableAccounts: accounts.slice(0, 128) } : undefined);
+      const fees = recent.map((f) => f.prioritizationFee).filter((f) => f > 0).sort((x, y) => x - y);
+      return fees.length ? (fees[Math.min(fees.length - 1, Math.floor(fees.length * PRIORITY_FEE_PERCENTILE))] ?? 0) : 0;
+    };
+    return clamp(Math.max(await pick(writable), await pick()));
   } catch {
     return PRIORITY_FEE_MIN;
   }
@@ -465,34 +490,143 @@ export async function preflightCheck(
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Confirm by polling signature status (no websocket dependency). Resolves to
- * the transaction error, or null on success. Throws "expired" once the
- * blockhash can no longer land.
+ * Send a signed transaction and wait for it to be confirmed, quickly:
+ *  - the first send keeps the RPC's preflight check (the user may have waited
+ *    in their wallet since our simulation; a failing transaction shouldn't land);
+ *  - status is checked every 400 ms instead of waiting seconds between looks;
+ *  - the same signed bytes are re-sent every 2 s until it lands, so a dropped
+ *    packet doesn't leave it waiting (re-sending is safe: same signature).
+ * Resolves with the signature and the transaction error (null on success).
+ * Throws "expired" once the blockhash can no longer land.
  */
-async function confirmByPolling(connection: Connection, signature: string, lastValidBlockHeight: number): Promise<unknown> {
+async function sendAndConfirm(
+  connection: Connection,
+  raw: Uint8Array,
+  lastValidBlockHeight: number,
+): Promise<{ signature: string; err: unknown }> {
+  const signature = await connection.sendRawTransaction(raw, { skipPreflight: false, maxRetries: 0 });
+  let lastSend = Date.now();
+  let lastHeightCheck = 0;
   for (;;) {
-    const { value } = await connection.getSignatureStatuses([signature]);
-    const status = value[0];
-    if (status?.err) return status.err;
-    if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return null;
-    const height = await connection.getBlockHeight("confirmed");
-    if (height > lastValidBlockHeight) {
-      // One last look in case it landed in the final slot.
-      const last = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
-      if (last?.err) return last.err;
-      if (last?.confirmationStatus) return null;
-      throw new Error("Transaction expired: block height exceeded");
+    const status = (await connection.getSignatureStatuses([signature])).value[0];
+    if (status?.err) return { signature, err: status.err };
+    if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return { signature, err: null };
+    const now = Date.now();
+    if (now - lastSend >= 2000) {
+      lastSend = now;
+      void connection.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }).catch(() => undefined);
     }
-    await sleep(1500);
+    if (now - lastHeightCheck >= 2000) {
+      lastHeightCheck = now;
+      const height = await connection.getBlockHeight("confirmed");
+      if (height > lastValidBlockHeight) {
+        // One last look in case it landed in the final slot.
+        const last = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
+        if (last?.err) return { signature, err: last.err };
+        if (last?.confirmationStatus) return { signature, err: null };
+        throw new Error("Transaction expired: block height exceeded");
+      }
+    }
+    await sleep(400);
   }
 }
 
 /**
- * Sign and send the ready batches. Transactions are rebuilt with a fresh
- * blockhash and re-simulated immediately before the signature prompt.
- * One failing batch never stops the others.
+ * Sign and send the ready batches, one transaction at a time:
+ * fresh blockhash → rebuild → simulate → sign → send → confirm → next.
+ * Each wallet prompt is one complete, self-contained transaction (compute
+ * budget + closes + fee), never a bulk request. A batch that fails simulation
+ * or on-chain is reported and the run continues. If the user rejects a
+ * prompt, the run stops: confirmed batches stay done, the rest are reported as
+ * not sent. A rejection before anything landed is rethrown so the UI can say
+ * nothing happened.
+ *
+ * `signAllTransactions` is only a fallback for a wallet without `signTransaction`.
  */
 export async function executePlan(
+  connection: Connection,
+  wallet: SigningWallet,
+  plan: Plan,
+  onProgress: (p: ExecutionProgress) => void,
+): Promise<BatchOutcome[]> {
+  const owner = wallet.publicKey;
+  const outcomes: BatchOutcome[] = [];
+  const total = plan.ready.length;
+  let closed = 0;
+  let recovered = 0;
+  const emit = (phase: ExecutionProgress["phase"], batchIndex: number) =>
+    onProgress({ phase, batchIndex, batchCount: total, closedAccounts: closed, recoveredLamports: recovered, outcomes: [...outcomes] });
+  const failed = (batch: SimulatedBatch, error: string, signature: string | null = null): BatchOutcome => ({
+    index: batch.index,
+    ok: false,
+    signature,
+    accounts: batch.accounts.length,
+    rentLamports: batch.rentLamports,
+    feeLamports: batch.feeLamports,
+    error,
+  });
+
+  if (!wallet.signTransaction && !wallet.signAllTransactions) throw new Error("This wallet can't sign transactions");
+  if (!wallet.signTransaction) return executeAllAtOnce(connection, wallet, plan, onProgress);
+  const signOne = wallet.signTransaction;
+
+  emit("preparing", 1);
+  for (let i = 0; i < plan.ready.length; i++) {
+    const batch = plan.ready[i];
+    if (!batch) continue;
+    const position = i + 1;
+
+    // Rebuild with a fresh blockhash and simulate right before this prompt.
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+    const tx = compile(owner, buildInstructions(owner, batch, batch.computeUnitLimit, batch.priorityMicroLamports), blockhash);
+    const sim = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
+    if (sim.value.err) {
+      outcomes.push(failed(batch, decodeError(sim.value.err, sim.value.logs ?? undefined)));
+      emit("sending", position);
+      continue;
+    }
+
+    emit("signing", position);
+    let signed: VersionedTransaction;
+    try {
+      signed = await signOne(tx);
+    } catch (e) {
+      // The user said no (or the wallet errored): stop here, keep what landed.
+      if (isUserRejection(e) && !outcomes.some((o) => o.ok)) throw e;
+      const reason = isUserRejection(e) ? "Not signed: you stopped in your wallet" : decodeError(e);
+      for (const rest of plan.ready.slice(i)) outcomes.push(failed(rest, reason));
+      break;
+    }
+
+    emit("sending", position);
+    let signature: string | null = null;
+    try {
+      const sent = await sendAndConfirm(connection, signed.serialize(), lastValidBlockHeight);
+      signature = sent.signature;
+      if (sent.err) throw sent.err;
+      closed += batch.accounts.length;
+      recovered += batch.rentLamports - batch.feeLamports;
+      outcomes.push({
+        index: batch.index,
+        ok: true,
+        signature,
+        accounts: batch.accounts.length,
+        rentLamports: batch.rentLamports,
+        feeLamports: batch.feeLamports,
+      });
+    } catch (e) {
+      outcomes.push(failed(batch, decodeError(e), signature));
+    }
+    emit("sending", position);
+  }
+
+  outcomes.sort((a, b) => a.index - b.index);
+  emit("done", total);
+  return outcomes;
+}
+
+/** Fallback for wallets that only implement signAllTransactions: one prompt for every batch. */
+async function executeAllAtOnce(
   connection: Connection,
   wallet: SigningWallet,
   plan: Plan,
@@ -528,22 +662,13 @@ export async function executePlan(
       prepared.push({ batch, tx });
     }
   }
-  if (prepared.length === 0) {
+  if (prepared.length === 0 || !wallet.signAllTransactions) {
     emit("done", total);
     return outcomes;
   }
 
-  // One wallet prompt when supported; otherwise one per batch.
   emit("signing", 0);
-  let signed: VersionedTransaction[];
-  if (wallet.signAllTransactions) {
-    signed = await wallet.signAllTransactions(prepared.map((p) => p.tx));
-  } else if (wallet.signTransaction) {
-    signed = [];
-    for (const p of prepared) signed.push(await wallet.signTransaction(p.tx));
-  } else {
-    throw new Error("This wallet can't sign transactions");
-  }
+  const signed = await wallet.signAllTransactions(prepared.map((p) => p.tx));
 
   for (let i = 0; i < prepared.length; i++) {
     const p = prepared[i];
@@ -552,9 +677,9 @@ export async function executePlan(
     emit("sending", i + 1);
     let signature: string | null = null;
     try {
-      signature = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
-      const err = await confirmByPolling(connection, signature, lastValidBlockHeight);
-      if (err) throw err;
+      const sent = await sendAndConfirm(connection, tx.serialize(), lastValidBlockHeight);
+      signature = sent.signature;
+      if (sent.err) throw sent.err;
       closed += p.batch.accounts.length;
       recovered += p.batch.rentLamports - p.batch.feeLamports;
       outcomes.push({
