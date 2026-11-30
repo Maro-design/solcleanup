@@ -15,7 +15,8 @@ import { Logo } from "@/components/ui/Logo";
 import { ConnectButton } from "@/components/ui/ConnectButton";
 import GooeyNav, { type GooeyNavItem } from "@/components/ui/gooey/GooeyNav";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
-import { FEE_WALLET, solscanAccount } from "@/lib/config";
+import { DISCORD_URL, X_URL } from "@/lib/config";
+import { DiscordIcon, XIcon } from "@/components/ui/SocialIcons";
 import { useTheme } from "@/lib/theme";
 
 /** One page per topic; the pill marks the page you are on. */
@@ -31,6 +32,12 @@ const PAGES: GooeyNavItem[] = [
   { label: "FAQ", href: "/faq" },
   { label: "Docs", href: "/docs" },
 ];
+
+/** Community links, top right (icons) and in the phone menu. */
+const SOCIAL = [
+  { label: "X (Twitter)", href: X_URL, Icon: XIcon },
+  { label: "Discord", href: DISCORD_URL, Icon: DiscordIcon },
+].filter((s) => s.href);
 
 function pagesFor(connected: boolean): GooeyNavItem[] {
   if (!connected) return PAGES;
@@ -179,15 +186,19 @@ export function Nav() {
         </div>
 
         <div className={`-mr-1 flex items-center gap-2 rounded-full p-1 ${island(scrolled && !open)}`}>
-          <a
-            href={solscanAccount(FEE_WALLET)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden items-center gap-1 rounded-full px-3 py-2 text-14 text-mid transition-colors hover:text-hi xl:inline-flex"
-          >
-            Fee wallet
-            <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden />
-          </a>
+          {SOCIAL.map(({ label, href, Icon }) => (
+            <a
+              key={label}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={label}
+              title={label}
+              className="hidden size-9 items-center justify-center rounded-full text-mid transition-colors hover:bg-overlay hover:text-hi sm:inline-flex"
+            >
+              <Icon size={label.startsWith("X") ? 15 : 17} />
+            </a>
+          ))}
           <ThemeToggle />
           <ConnectButton size="sm" compact menu className="rounded-full!" />
           <button
@@ -215,7 +226,7 @@ export function Nav() {
             className="border-t border-line px-6 py-2 xl:hidden"
           >
             <ul>
-              {[...pages, { label: "Fee wallet", href: solscanAccount(FEE_WALLET) }].map((l) => {
+              {[...pages, ...SOCIAL.map(({ label, href }) => ({ label, href }))].map((l) => {
                 const external = l.href?.startsWith("http");
                 return (
                   <li key={l.label}>
