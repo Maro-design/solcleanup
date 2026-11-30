@@ -75,15 +75,25 @@ export function ExecutingCard({ progress: p, plan }: { progress: ExecutionProgre
   const step = stepIndex(p.phase);
   const t = plan.totals;
   const sent = p.outcomes.length > 0;
+  const multi = p.batchCount > 1;
+  const current = Math.min(Math.max(p.batchIndex, 1), Math.max(p.batchCount, 1));
   const title =
-    p.phase === "preparing" ? "Getting things ready" : p.phase === "signing" ? "Approve in your wallet" : "Claiming your SOL";
+    p.phase === "preparing"
+      ? "Getting things ready"
+      : p.phase === "signing"
+        ? multi
+          ? `Approve ${current} of ${p.batchCount} in your wallet`
+          : "Approve in your wallet"
+        : "Claiming your SOL";
   const sub =
     p.phase === "preparing"
       ? "Re-checking your accounts and building the transaction"
       : p.phase === "signing"
-        ? "Check your wallet window and approve. Nothing is sent until you do."
-        : p.batchCount > 1
-          ? `Transaction ${Math.min(Math.max(p.batchIndex, 1), p.batchCount)} of ${p.batchCount} landing on Solana`
+        ? multi
+          ? "Your wallet asks for one transaction at a time. Check its window and approve. Nothing is sent until you do."
+          : "Check your wallet window and approve. Nothing is sent until you do."
+        : multi
+          ? `Transaction ${current} of ${p.batchCount} landing on Solana`
           : "Landing on Solana";
 
   return (
@@ -152,10 +162,13 @@ export function ExecutingCard({ progress: p, plan }: { progress: ExecutionProgre
         </ol>
 
         {/* Live transactions */}
-        {p.batchCount > 0 && p.phase === "sending" && (
+        {p.batchCount > 0 && (p.phase === "sending" || (multi && p.phase === "signing")) && (
           <ul className="mx-auto mt-6 max-w-[360px] divide-y divide-line overflow-hidden rounded-2xl border border-line bg-base text-left text-14">
             {Array.from({ length: p.batchCount }, (_, i) => {
+              // Transactions run in order, so outcome i belongs to transaction i.
               const o = p.outcomes[i];
+              const isCurrent = !o && i + 1 === current;
+              const waiting = isCurrent && p.phase === "signing";
               return (
                 <motion.li
                   key={i}
@@ -165,9 +178,18 @@ export function ExecutingCard({ progress: p, plan }: { progress: ExecutionProgre
                   className="flex items-center gap-3 px-4 py-2.5"
                 >
                   <span className={`flex size-6 items-center justify-center rounded-full ${o ? (o.ok ? "bg-[rgb(100_149_237/0.15)] text-accent-ink" : "bg-overlay text-danger") : "text-meta"}`}>
-                    {o ? (o.ok ? <Check size={14} strokeWidth={2.25} aria-hidden /> : <X size={14} strokeWidth={2.25} aria-hidden />) : <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />}
+                    {o ? (
+                      o.ok ? <Check size={14} strokeWidth={2.25} aria-hidden /> : <X size={14} strokeWidth={2.25} aria-hidden />
+                    ) : waiting ? (
+                      <Wallet size={14} strokeWidth={2} className="text-accent-ink" aria-hidden />
+                    ) : isCurrent ? (
+                      <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                    ) : (
+                      <span className="size-1.5 rounded-full bg-line-hover" aria-hidden />
+                    )}
                   </span>
-                  <span className="text-mid">Transaction {i + 1}</span>
+                  <span className={isCurrent || o ? "text-mid" : "text-meta"}>Transaction {i + 1}</span>
+                  {waiting && <span className="ml-auto text-12 text-accent-ink">Waiting for you</span>}
                   {o?.signature && (
                     <a href={solscanTx(o.signature)} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 font-mono text-12 text-meta hover:text-hi">
                       {shortAddress(o.signature, 4)}
