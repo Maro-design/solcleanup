@@ -259,7 +259,7 @@ export function DocsView() {
             </p>
             <Code label="One transaction">
               {`1  ComputeBudget  setComputeUnitLimit   simulated units × 1.15 + 2,000
-2  ComputeBudget  setComputeUnitPrice   p${Math.round(PRIORITY_FEE_PERCENTILE * 100)} of recent fees, ${PRIORITY_FEE_MIN.toLocaleString("en-US")}–${PRIORITY_FEE_MAX.toLocaleString("en-US")} µ-lamports
+2  ComputeBudget  setComputeUnitPrice   RPC "high" estimate, else p${Math.round(PRIORITY_FEE_PERCENTILE * 100)} of recent fees, ${PRIORITY_FEE_MIN.toLocaleString("en-US")}–${PRIORITY_FEE_MAX.toLocaleString("en-US")} µ-lamports
 3… Token          burnChecked           dust only: exactly the scanned balance
    Token          closeAccount          account → your wallet (authority: you)
 n  System         transfer              your wallet → fee wallet`}
