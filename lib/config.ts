@@ -148,9 +148,10 @@ export function resolveRpcUrl(): string {
 export const JUPITER_PRICE_URL = "https://lite-api.jup.ag/price/v3";
 export const JUPITER_TOKENS_URL = "https://lite-api.jup.ag/tokens/v2/search";
 
-/** Footer links. Empty strings are hidden. */
+/** Community and footer links. Empty strings are hidden. */
 export const GITHUB_URL = process.env.NEXT_PUBLIC_GITHUB_URL ?? "";
-export const X_URL = process.env.NEXT_PUBLIC_X_URL ?? "";
+export const X_URL = process.env.NEXT_PUBLIC_X_URL || "https://x.com/solcleanupp";
+export const DISCORD_URL = process.env.NEXT_PUBLIC_DISCORD_URL || "https://discord.gg/BKNMf6gRj";
 
 export const solscanAccount = (address: string) => `https://solscan.io/account/${address}`;
 export const solscanTx = (signature: string) => `https://solscan.io/tx/${signature}`;
