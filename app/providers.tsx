@@ -15,6 +15,7 @@ import { MotionConfig } from "framer-motion";
 import Lenis from "lenis";
 import { captureReferral } from "@/lib/referral";
 import { RPC_IS_FALLBACK, resolveRpcUrl } from "@/lib/config";
+import { WalletSignIn } from "@/components/app/WalletSignIn";
 
 import "./wallet-adapter.css";
 
@@ -61,6 +62,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <WalletModalProvider>
           <MotionConfig reducedMotion="user">
             <SmoothScroll />
+            <WalletSignIn />
             {children}
           </MotionConfig>
         </WalletModalProvider>
