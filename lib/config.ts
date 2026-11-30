@@ -6,19 +6,19 @@
 /** Service fee destination. Shown publicly in the footer and before signing. */
 export const FEE_WALLET = "HXFZid9dFdTa2ARCf7MktM2xQaw9hguxX1Aoaa9Shamp";
 
-/** Service fee in basis points of the rent reclaimed in each transaction. 500 = 5%. */
-export const FEE_BPS = 500; // 5% — single source of truth, easy to change
+/** Service fee in basis points of the rent reclaimed in each transaction. 350 = 3.5%. */
+export const FEE_BPS = 350; // 3.5% — single source of truth, easy to change
 
 /**
  * Referrals: share of the service fee (not extra) paid to the referrer, in
- * basis points of the fee. 2500 = 25% of the 5% fee = 1.25% of the rent. Paid by
- * a second transfer in the same transaction; the user pays the same 5%.
+ * basis points of the fee. 2500 = 25% of the 3.5% fee = 0.875% of the rent. Paid by
+ * a second transfer in the same transaction; the user pays the same 3.5%.
  */
 export const REFERRAL_SHARE_BPS = 2500;
 /**
  * Partner wallets with a custom share of the fee (basis points of the fee).
- * The user still pays the same 5%; only the split between the fee wallet and
- * the referrer changes. 4000 = 40% of the fee = 2% of the rent.
+ * The user still pays the same 3.5%; only the split between the fee wallet and
+ * the referrer changes. 4000 = 40% of the fee = 1.4% of the rent.
  */
 export const REFERRAL_SHARE_OVERRIDES: Readonly<Record<string, number>> = {
   "38u6NGpSwadrD8VVtFo9LiDdqj4Mt9xmz4Kbt2kSWEuE": 4000,
@@ -37,15 +37,50 @@ export const REFERRAL_CODE_RE = /^[a-z0-9_-]{3,16}$/;
 export const referralCodeMessage = (domain: string, wallet: string, code: string, issuedAt: number) =>
   `${domain} wants you to confirm your SolCleanup referral code.\n\nCode: ${code}\nWallet: ${wallet}\nIssued: ${issuedAt}\n\nThis only proves you own the wallet. It costs nothing and moves no funds.`;
 
-/** Max close instructions per transaction. Keeps v0 transactions under the 1232-byte limit. */
-export const MAX_CLOSES_PER_TX = 22;
+/**
+ * Sign In With Solana, asked once per wallet after it connects. Optional: it
+ * only proves the wallet is yours, nothing is stored on a server, and nothing
+ * depends on it. The statement goes into the standard SIWS message; wallets
+ * without SIWS sign the plain message below instead. Both name the domain, so
+ * a signature collected by a look-alike site is useless.
+ */
+export const SIGN_IN_STATEMENT = "Sign in to SolCleanup. This only proves you own this wallet. It costs nothing and moves no funds.";
+export const signInMessage = (domain: string, wallet: string, nonce: string, issuedAt: string) =>
+  `${domain} wants you to sign in with your Solana account:\n${wallet}\n\n${SIGN_IN_STATEMENT}\n\nURI: https://${domain}\nVersion: 1\nChain ID: mainnet\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
+
+/**
+ * Notice on /app while some wallets flag this domain. Set to false once the
+ * warning is cleared. The notice informs only; it never tells users what to click.
+ */
+export const SHOW_WALLET_WARNING_NOTICE = true;
+/** Public source code and the open appeal, linked from that notice. */
+export const REPO_URL = "https://github.com/Maro-design/solcleanup";
+export const WALLET_WARNING_APPEAL_URL = "https://github.com/blowfishxyz/blocklist/issues/227";
+
+/**
+ * Max "close slots" per transaction. Wallets (Phantom among them) may append
+ * their own security instructions before signing, and a transaction packed
+ * close to the 1232-byte or compute limit leaves them no room, which triggers
+ * a warning. Measured on mainnet accounts, worst case (referral on, so two fee
+ * transfers): 15 empty closes = 967 bytes, leaving 265 bytes free. 22, the old
+ * value, came to 1,240 bytes and only fit because batches are also split by size.
+ */
+export const MAX_CLOSES_PER_TX = 15;
 
 /**
  * Per-transaction budget, in "close slots". An empty account uses 1 slot; a
  * dust account uses BURN_SLOT_COST because it adds a burn instruction and its
- * mint key. 22 empties, or 7 dust burns, both stay well under 1232 bytes.
+ * mint key. Measured: an empty close adds ~39 bytes, a burn + close ~87, so 3
+ * slots per burn is conservative: 5 burns (15 slots) = 817 bytes.
  */
 export const BURN_SLOT_COST = 3;
+
+/**
+ * Bytes always left free in every transaction for instructions a wallet adds
+ * before signing. Batches are split so no transaction exceeds 1232 minus this,
+ * even with NFT burns, whose Token Metadata instruction is much larger than a close.
+ */
+export const TX_BYTES_HEADROOM = 256;
 
 /**
  * Accounts holding a token worth at least this much (USD) are protected and
@@ -62,15 +97,27 @@ export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 /** Base fee per signature, in lamports. */
 export const LAMPORTS_PER_SIGNATURE = 5000;
 
-/** Priority fee bounds (micro-lamports per compute unit). */
-export const PRIORITY_FEE_MIN = 1_000;
+/**
+ * Priority fee bounds (micro-lamports per compute unit). The fee is the RPC's
+ * "high" estimate when it offers one (Helius getPriorityFeeEstimate), else the
+ * PRIORITY_FEE_PERCENTILE of recent fees, kept inside these bounds. A claim
+ * transaction uses ~40–50k compute units, so the floor costs ~0.0000005 SOL
+ * and the ceiling at most ~0.000025 SOL: small next to the rent it returns,
+ * and it decides how fast the transaction lands when the network is busy.
+ */
+export const PRIORITY_FEE_MIN = 10_000;
 export const PRIORITY_FEE_MAX = 500_000;
 /** Percentile of recent non-zero prioritization fees to pay. */
 export const PRIORITY_FEE_PERCENTILE = 0.75;
 
-/** Compute unit padding applied to the simulated value. */
+/**
+ * Compute unit padding applied to the simulated value. The flat part leaves
+ * room for instructions a wallet may append before signing (they run inside
+ * our compute limit). 20,000 extra units cost at most 0.00001 SOL at the
+ * highest priority fee we ever pay, and a few lamports at a typical one.
+ */
 export const CU_PADDING_RATIO = 1.15;
-export const CU_PADDING_FLAT = 2_000;
+export const CU_PADDING_FLAT = 20_000;
 /** Used only while simulating to measure real consumption. */
 export const CU_SIMULATION_LIMIT = 1_400_000;
 
@@ -109,5 +156,5 @@ export const solscanAccount = (address: string) => `https://solscan.io/account/$
 export const solscanTx = (signature: string) => `https://solscan.io/tx/${signature}`;
 export const solscanToken = (mint: string) => `https://solscan.io/token/${mint}`;
 
-/** Fee as a human percentage string, e.g. "5%". */
+/** Fee as a human percentage string, e.g. "3.5%". */
 export const FEE_PERCENT_LABEL = `${(FEE_BPS / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
