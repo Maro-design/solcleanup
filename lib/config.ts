@@ -52,7 +52,7 @@ export const signInMessage = (domain: string, wallet: string, nonce: string, iss
  * Notice on /app while some wallets flag this domain. Set to false once the
  * warning is cleared. The notice informs only; it never tells users what to click.
  */
-export const SHOW_WALLET_WARNING_NOTICE = true;
+export const SHOW_WALLET_WARNING_NOTICE = false;
 /** Public source code and the open appeal, linked from that notice. */
 export const REPO_URL = "https://github.com/Maro-design/solcleanup";
 export const WALLET_WARNING_APPEAL_URL = "https://github.com/blowfishxyz/blocklist/issues/227";
