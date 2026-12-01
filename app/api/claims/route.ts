@@ -11,7 +11,10 @@ import { NextResponse } from "next/server";
 import { Connection, type ParsedInstruction, type PartiallyDecodedInstruction } from "@solana/web3.js";
 import { db, serverRpcUrl } from "@/lib/server/db";
 import { LIMITS, rateLimit } from "@/lib/server/rateLimit";
-import { FEE_WALLET, REFERRAL_CODE_RE } from "@/lib/config";
+import { FEE_WALLET, REFERRAL_CODE_RE, REFERRAL_SHARE_BPS, REFERRAL_SHARE_OVERRIDES } from "@/lib/config";
+
+/** Largest share of the fee any referrer is paid, in basis points. */
+const MAX_SHARE_BPS = Math.max(REFERRAL_SHARE_BPS, ...Object.values(REFERRAL_SHARE_OVERRIDES));
 
 const SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,100}$/;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -55,6 +58,11 @@ export async function POST(req: Request) {
   const fee = sent.filter((t) => t.to === FEE_WALLET).reduce((s, t) => s + t.lamports, 0);
   const referral = sent.filter((t) => t.to === referrerWallet).reduce((s, t) => s + t.lamports, 0);
   if (fee <= 0 || referral <= 0) return NextResponse.json({ error: "Not a referred SolCleanup claim" }, { status: 422 });
+  // A real claim never pays the referrer more than their share of the fee;
+  // anything else is a hand-made transaction trying to inflate stats.
+  if (referral > Math.ceil(((fee + referral) * MAX_SHARE_BPS) / 10_000) + 1) {
+    return NextResponse.json({ error: "Not a referred SolCleanup claim" }, { status: 422 });
+  }
 
   const { error } = await client
     .from("referral_claims")
