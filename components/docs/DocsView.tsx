@@ -111,7 +111,7 @@ const STATUSES: { name: string; dot: string; text: string; closable?: boolean }[
   {
     name: "Protected",
     dot: "bg-low",
-    text: `Anything worth $${VALUE_THRESHOLD_USD} or more, NFTs, LP and liquid staking tokens, wrapped SOL, frozen accounts, accounts another wallet can close, Token-2022 accounts holding withheld fees, and anything that can't be priced.`,
+    text: `Anything worth $${VALUE_THRESHOLD_USD} or more, NFTs, LP and liquid staking tokens, wrapped SOL, frozen accounts, accounts another wallet can close, Token-2022 accounts with a confidential balance, and anything that can't be priced.`,
   },
 ];
 
@@ -261,7 +261,9 @@ export function DocsView() {
               {`1  ComputeBudget  setComputeUnitLimit   simulated units × 1.15 + 2,000
 2  ComputeBudget  setComputeUnitPrice   RPC "high" estimate, else p${Math.round(PRIORITY_FEE_PERCENTILE * 100)} of recent fees, ${PRIORITY_FEE_MIN.toLocaleString("en-US")}–${PRIORITY_FEE_MAX.toLocaleString("en-US")} µ-lamports
 3… Token          burnChecked           dust only: exactly the scanned balance
+   Token-2022     harvestWithheld…      only if it holds withheld transfer fees (not yours) → the mint
    Token          closeAccount          account → your wallet (authority: you)
+   pump.fun       closeUserVolumeAcc…   your pump.fun reward account, only with nothing left to claim
 n  System         transfer              your wallet → fee wallet`}
             </Code>
             <p>All instructions succeed together, or none of them do.</p>
