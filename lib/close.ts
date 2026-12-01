@@ -4,7 +4,9 @@
  * Each batch is one v0 transaction:
  *   1. ComputeBudget.setComputeUnitLimit   (simulated, then padded)
  *   2. ComputeBudget.setComputeUnitPrice   (recent prioritization fee percentile)
- *   3. per account: [burnChecked, dust only] + closeAccount
+ *   3. per account: [burnChecked, dust only] + [harvestWithheldTokensToMint,
+ *      Token-2022 with withheld fees only] + closeAccount; or, for a pump.fun
+ *      reward account, pump.fun's close_user_volume_accumulator
  *      (owner = user, destination = user; at most 22 slots, a burn costs 3)
  *   4. SystemProgram.transfer → FEE_WALLET (floor(rent × FEE_BPS / 10 000))
  *      With a referrer, the same fee is split: referralShareBps(referrer) of it goes
@@ -24,7 +26,8 @@ import {
   VersionedTransaction,
   type ParsedAccountData,
 } from "@solana/web3.js";
-import { createBurnCheckedInstruction, createCloseAccountInstruction } from "@solana/spl-token";
+import { createClosePumpRewardsInstruction, recheckPumpRewards } from "./pump";
+import { createBurnCheckedInstruction, createCloseAccountInstruction, createHarvestWithheldTokensToMintInstruction } from "@solana/spl-token";
 import {
   BURN_SLOT_COST,
   CU_PADDING_FLAT,
@@ -125,7 +128,11 @@ const feeWallet = new PublicKey(FEE_WALLET);
 // Batching
 // ---------------------------------------------------------------------------
 
-const slotCost = (a: ScannedAccount) => (a.kind === "token" ? (a.burn ? BURN_SLOT_COST : 1) : BURN_SLOT_COST);
+// A harvest adds the mint key and one small instruction (the mint is already in a burn).
+const slotCost = (a: ScannedAccount) =>
+  a.kind === "pump"
+    ? 2
+    : a.kind === "token" ? (a.burn ? BURN_SLOT_COST + (a.harvest ? 1 : 0) : a.harvest ? 2 : 1) : BURN_SLOT_COST;
 const MAX_TX_BYTES = 1232;
 /** Largest transaction we build: the hard limit minus room for wallet-added instructions. */
 const TX_BYTE_BUDGET = MAX_TX_BYTES - TX_BYTES_HEADROOM;
@@ -194,6 +201,11 @@ export function buildInstructions(
       ixs.push(createBurnCnftInstruction(owner, a.cnft));
       continue;
     }
+    if (a.kind === "pump" && a.pump) {
+      // pump.fun's own close_user_volume_accumulator; rent goes back to the user.
+      ixs.push(createClosePumpRewardsInstruction(owner, a.address, a.pump));
+      continue;
+    }
     if (a.burn) {
       // Burn exactly the scanned balance. If it changed, burnChecked or the
       // close fails and the whole transaction reverts, fee included.
@@ -208,6 +220,12 @@ export function buildInstructions(
           new PublicKey(a.programId),
         ),
       );
+    }
+    if (a.harvest) {
+      // Withheld Token-2022 transfer fees block the close. They belong to the
+      // token's fee authority, not the user; this permissionless instruction
+      // moves them from this account to the mint so the account can close.
+      ixs.push(createHarvestWithheldTokensToMintInstruction(new PublicKey(a.mint), [new PublicKey(a.address)], new PublicKey(a.programId)));
     }
     ixs.push(
       createCloseAccountInstruction(
@@ -422,6 +440,12 @@ export async function planClose(
 // Pre-flight safety check
 // ---------------------------------------------------------------------------
 
+/** True when a parsed Token-2022 account holds withheld transfer fees. */
+function hasWithheldFees(info: Record<string, unknown>): boolean {
+  const exts = Array.isArray(info.extensions) ? (info.extensions as { extension?: string; state?: { withheldAmount?: unknown } }[]) : [];
+  return exts.some((e) => e.extension === "transferFeeAmount" && String(e.state?.withheldAmount ?? "0") !== "0");
+}
+
 /**
  * Re-read every selected account right before signing. Blocks if any account
  * is no longer empty, changed owner, became frozen, or disappeared. Values
@@ -435,7 +459,13 @@ export async function preflightCheck(
   const offenders: PreflightOffender[] = [];
   const ownerStr = owner.toBase58();
   // cNFTs have no token account; their proof is checked by simulation instead.
-  const tokenAccounts = accounts.filter((a) => a.kind !== "cnft");
+  // pump.fun reward accounts aren't token accounts: re-read and re-check them on their own.
+  const pumpProblems = await recheckPumpRewards(connection, owner, accounts.filter((a) => a.kind === "pump").map((a) => a.address));
+  for (const a of accounts) {
+    const reason = a.kind === "pump" ? pumpProblems.get(a.address) : undefined;
+    if (reason) offenders.push({ account: a, uiAmount: 0, valueUsd: null, reason });
+  }
+  const tokenAccounts = accounts.filter((a) => a.kind !== "cnft" && a.kind !== "pump");
   for (let i = 0; i < tokenAccounts.length; i += 100) {
     const slice = tokenAccounts.slice(i, i + 100);
     const infos = await connection.getMultipleParsedAccounts(
@@ -462,6 +492,8 @@ export async function preflightCheck(
         offenders.push({ account: acct, uiAmount: ui, valueUsd: null, reason: "Owner changed" });
       } else if (inf.state === "frozen" && acct.nft?.tokenRecord == null) {
         offenders.push({ account: acct, uiAmount: ui, valueUsd: null, reason: "Account is frozen" });
+      } else if (!acct.harvest && acct.kind === "token" && hasWithheldFees(inf)) {
+        offenders.push({ account: acct, uiAmount: ui, valueUsd: null, reason: "Now holds withheld transfer fees: rescan to include them" });
       } else if (acct.burn) {
         if (ta.amount !== acct.amountRaw) {
           offenders.push({ account: acct, uiAmount: ui, valueUsd: null, reason: "Balance changed since the scan" });
