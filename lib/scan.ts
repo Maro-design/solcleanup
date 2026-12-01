@@ -9,9 +9,12 @@
  *   - Anything worth VALUE_THRESHOLD_USD or more, NFTs, LP and staking tokens and
  *     unpriced balances are protected: never in a default selection, but the
  *     user may tick them one by one to burn and close.
- *   - Frozen accounts, foreign close authorities, Token-2022 withheld fees or
- *     confidential balances, unverifiable mints and wrapped SOL balances are
- *     hard-blocked and can never be selected.
+ *   - Frozen accounts, foreign close authorities, Token-2022 confidential
+ *     balances, unverifiable mints and wrapped SOL balances are hard-blocked
+ *     and can never be selected.
+ *   - Token-2022 accounts holding withheld transfer fees are closable: the
+ *     close is preceded by harvestWithheldTokensToMint, which moves those fees
+ *     (owed to the token's fee authority, never to the user) to the mint.
  *   - Missing data (price, mint) is always resolved conservatively.
  */
 import {
@@ -31,12 +34,16 @@ import { LP_MINT_AUTHORITIES, LP_NAME_PATTERNS, LST_MINTS } from "./protected";
 import { fetchPrices, fetchTokenMeta, type TokenMeta } from "./market";
 import { fetchNftInfo, TokenStandard, type NftInfo, type RentSource } from "./nft";
 import { fetchCnfts, type CnftInfo } from "./cnft";
+import { fetchPumpRewards, type PumpRewardInfo } from "./pump";
 import { sweepAssets } from "./das";
 
 export type AccountStatus = "empty" | "dust" | "protected";
 export type TokenProgram = "spl" | "token2022";
-/** token: a plain token account. nft: a Metaplex NFT burned whole. cnft: a compressed NFT (no account, no rent). */
-export type AssetKind = "token" | "nft" | "cnft";
+/**
+ * token: a plain token account. nft: a Metaplex NFT burned whole. cnft: a compressed NFT (no account, no rent).
+ * pump: a pump.fun / PumpSwap reward account, closed through pump.fun's own program.
+ */
+export type AssetKind = "token" | "nft" | "cnft" | "pump";
 
 export interface ScannedAccount {
   /** Token account address (asset id for cNFTs). */
@@ -46,6 +53,8 @@ export interface ScannedAccount {
   nft?: NftInfo;
   /** Compressed NFTs only. */
   cnft?: CnftInfo;
+  /** pump.fun reward accounts only. */
+  pump?: PumpRewardInfo;
   mint: string;
   program: TokenProgram;
   programId: string;
@@ -69,6 +78,11 @@ export interface ScannedAccount {
   closable: boolean;
   /** Dust only: the balance must be burned (exactly amountRaw) before the close. */
   burn: boolean;
+  /**
+   * Token-2022 only: the account holds withheld transfer fees, so they are
+   * harvested to the mint (harvestWithheldTokensToMint) before the close.
+   */
+  harvest: boolean;
 }
 
 export interface ScanTotals {
@@ -185,6 +199,8 @@ interface RawAccount {
   frozen: boolean;
   closeAuthority: string | null;
   extensionReasons: string[];
+  /** Token-2022 transfer fees withheld in this account (not the user's). */
+  withheld: boolean;
 }
 
 /** Extract the fields we need from a parsed token account, defensively. */
@@ -195,6 +211,7 @@ function readTokenAccount(item: ParsedTokenAccount, program: TokenProgram, owner
   if (info.owner !== owner) return null; // never trust an account we don't own
   const ta = isRecord(info.tokenAmount) ? info.tokenAmount : {};
   const extensionReasons: string[] = [];
+  let withheld = false;
 
   // Token-2022 extensions that make a close unsafe or impossible.
   if (Array.isArray(info.extensions)) {
@@ -202,7 +219,7 @@ function readTokenAccount(item: ParsedTokenAccount, program: TokenProgram, owner
       if (!isRecord(ext)) continue;
       const state = isRecord(ext.state) ? ext.state : {};
       if (ext.extension === "transferFeeAmount" && String(state.withheldAmount ?? "0") !== "0") {
-        extensionReasons.push("Has withheld transfer fees");
+        withheld = true; // harvested to the mint before the close
       }
       if (ext.extension === "confidentialTransferAccount") {
         extensionReasons.push("Confidential transfer balance");
@@ -222,6 +239,7 @@ function readTokenAccount(item: ParsedTokenAccount, program: TokenProgram, owner
     frozen: info.state === "frozen",
     closeAuthority: typeof info.closeAuthority === "string" ? info.closeAuthority : null,
     extensionReasons,
+    withheld: program === "token2022" && withheld,
   };
 }
 
@@ -261,7 +279,7 @@ function classify(
   // --- Balance-based classification ---
   if (isZero) return { status: "empty", reasons: [], valueUsd: 0, selectable: true };
   if (valueUsd === null) {
-    return { status: "protected", reasons: ["No reliable price — value can't be verified"], valueUsd, selectable: true };
+    return { status: "protected", reasons: ["No price found"], valueUsd, selectable: true };
   }
   if (valueUsd >= VALUE_THRESHOLD_USD) {
     return { status: "protected", reasons: [`Worth about $${valueUsd.toFixed(2)}`], valueUsd, selectable: true };
@@ -356,6 +374,8 @@ export async function scanWallet(
     : Promise.resolve(new Map<string, NftInfo>());
   // Compressed NFTs (needs an RPC with the DAS API; silently skipped otherwise).
   const cnftsP = fetchCnfts(connection, ownerStr, sweep?.compressed).catch(() => []);
+  // pump.fun reward accounts (not token accounts; closed through pump.fun's program).
+  const pumpP = fetchPumpRewards(connection, owner).catch(() => []);
 
   // Names first for empty accounts: they feed the LP name check on what gets
   // closed by default, so they go ahead of price lookups in Jupiter's small
@@ -380,7 +400,7 @@ export async function scanWallet(
   const solPriceUsd = prices.get(WSOL_MINT) ?? null;
 
   report("market", "Looking for NFTs", 0.88);
-  const [nfts, cnfts] = await Promise.all([nftsP, cnftsP]);
+  const [nfts, cnfts, pumpRewards] = await Promise.all([nftsP, cnftsP, pumpP]);
 
   const accounts: ScannedAccount[] = raws.map((raw) => {
     const m = meta.get(raw.mint);
@@ -413,6 +433,7 @@ export async function scanWallet(
       // Protected accounts are selectable only by hand (never by default or "Add dust").
       closable: selectable,
       burn: selectable && raw.amountRaw !== "0",
+      harvest: !nft && selectable && raw.withheld,
     };
   });
 
@@ -439,6 +460,36 @@ export async function scanWallet(
       reasons: ["Compressed NFT — no rent to reclaim"],
       closable: true,
       burn: true,
+      harvest: false,
+    });
+  }
+
+  for (const p of pumpRewards) {
+    const ok = p.reasons.length === 0;
+    accounts.push({
+      kind: "pump",
+      pump: p.info,
+      address: p.address,
+      mint: p.info.programId,
+      program: "spl",
+      programId: p.info.programId,
+      amountRaw: "0",
+      uiAmount: 0,
+      decimals: 0,
+      lamports: p.lamports,
+      frozen: false,
+      closeAuthority: null,
+      symbol: `${p.info.label} rewards`,
+      name: `${p.info.label} reward account`,
+      logo: null,
+      priceUsd: null,
+      valueUsd: ok ? 0 : null,
+      // Nothing left to claim in it: as empty as an empty token account.
+      status: ok ? "empty" : "protected",
+      reasons: ok ? [] : p.reasons,
+      closable: ok,
+      burn: false,
+      harvest: false,
     });
   }
 
