@@ -154,8 +154,8 @@ function WhatIsRent() {
       <p>
         Closing is a single instruction to the token program. The account&apos;s owner, or a separate close authority if one was set,
         signs it and names where the lamports go. The token balance must be exactly zero first; a leftover balance has to be burned
-        or sent away. A few accounts can&apos;t be closed at all: frozen ones, and Token-2022 accounts still holding withheld transfer
-        fees or a confidential balance.
+        or sent away. A few accounts can&apos;t be closed as they are: frozen ones, Token-2022 accounts with a confidential balance,
+        and Token-2022 accounts still holding withheld transfer fees until those fees are moved to the token&apos;s mint.
       </p>
       <p>
         Closing an empty account doesn&apos;t touch the token itself or anyone else&apos;s balance. If you receive that token again later,
@@ -197,7 +197,7 @@ function CloseAccounts() {
       <ul>
         <li>Its token balance is exactly zero. Anything left has to be burned or sent away first.</li>
         <li>You are its owner, or its close authority. Accounts where someone else holds that authority can&apos;t be closed by you.</li>
-        <li>It isn&apos;t frozen, and for Token-2022, it holds no withheld transfer fees or confidential balance.</li>
+        <li>It isn&apos;t frozen, and for Token-2022, it holds no confidential balance and no withheld transfer fees (anyone can move those to the mint first).</li>
       </ul>
       <p>
         Closing is permanent, but it only removes the empty container. The token, and your ability to receive it again, are
@@ -404,8 +404,9 @@ function HowMuchLocked() {
           looking at it first.
         </li>
         <li>
-          <strong>Token-2022 extras.</strong> Accounts holding withheld transfer fees have to be cleared by the token&apos;s own
-          authority before they can close.
+          <strong>Token-2022 extras.</strong> Accounts holding withheld transfer fees can close once those fees are moved
+          to the token&apos;s mint. The fees belong to the token&apos;s issuer, and anyone can move them, so SolCleanup does that
+          step first in the same transaction.
         </li>
       </ul>
       <p>
