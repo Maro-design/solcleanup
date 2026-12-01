@@ -60,7 +60,7 @@ export function BurnConfirm({ plan, onConfirm, onCancel }: { plan: Plan; onConfi
         )}
         {protectedCount > 0 && (
           <p className="mx-auto mt-4 max-w-[360px] rounded-xl border border-[rgb(185_58_38/0.3)] bg-[rgb(185_58_38/0.08)] px-3 py-2 text-12 text-danger">
-            {plural(protectedCount, "protected token")} included. Check {protectedCount === 1 ? "it" : "them"} below before you burn.
+            {plural(protectedCount, "token")} with no price, worth $2+, or LP/staking included. Check {protectedCount === 1 ? "it" : "them"} below before you burn.
           </p>
         )}
       </div>
