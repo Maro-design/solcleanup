@@ -38,17 +38,6 @@ export const referralCodeMessage = (domain: string, wallet: string, code: string
   `${domain} wants you to confirm your SolCleanup referral code.\n\nCode: ${code}\nWallet: ${wallet}\nIssued: ${issuedAt}\n\nThis only proves you own the wallet. It costs nothing and moves no funds.`;
 
 /**
- * Sign In With Solana, asked once per wallet after it connects. Optional: it
- * only proves the wallet is yours, nothing is stored on a server, and nothing
- * depends on it. The statement goes into the standard SIWS message; wallets
- * without SIWS sign the plain message below instead. Both name the domain, so
- * a signature collected by a look-alike site is useless.
- */
-export const SIGN_IN_STATEMENT = "Sign in to SolCleanup. This only proves you own this wallet. It costs nothing and moves no funds.";
-export const signInMessage = (domain: string, wallet: string, nonce: string, issuedAt: string) =>
-  `${domain} wants you to sign in with your Solana account:\n${wallet}\n\n${SIGN_IN_STATEMENT}\n\nURI: https://${domain}\nVersion: 1\nChain ID: mainnet\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
-
-/**
  * Notice on /app while some wallets flag this domain. Set to false once the
  * warning is cleared. The notice informs only; it never tells users what to click.
  */
