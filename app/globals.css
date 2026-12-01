@@ -19,6 +19,8 @@
   --accent-ink: #2f5ec4; /* cornflower for small text (5.5:1 on paper) */
   --accent-dim: #4a78d6; /* cornflower for large secondary text (3.9:1) */
   --warn: #9a5b00;
+  --frozen: #0b7fae; /* ice blue for frozen accounts (4.6:1 on paper) */
+  --valuable: #0d7a4e; /* green for balances worth $2 or more (5.2:1 on paper) */
   --danger: #b93a26;
 
   /* Translucent frames (nav islands, sticky bars) and theme-aware extras. */
@@ -59,6 +61,8 @@
   --accent-ink: #8fb1f4; /* 8.4:1 on base */
   --accent-dim: #7a9ff0;
   --warn: #e3a64a;
+  --frozen: #6cc8ef;
+  --valuable: #4fd39a;
   --danger: #f07a64;
 
   --frame: rgb(21 24 30 / 0.78);
@@ -107,6 +111,8 @@ html.theme-fade *::after {
   --color-accent-ink: var(--accent-ink);
   --color-accent-dim: var(--accent-dim);
   --color-warn: var(--warn);
+  --color-frozen: var(--frozen);
+  --color-valuable: var(--valuable);
   --color-danger: var(--danger);
 
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
