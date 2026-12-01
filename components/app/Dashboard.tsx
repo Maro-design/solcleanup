@@ -7,7 +7,7 @@
 import { useConnection } from "@solana/wallet-adapter-react";
 import type { PublicKey } from "@solana/web3.js";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ChevronLeft, ChevronRight, Flame, Layers, ListChecks, RotateCw, Wallet, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Layers, ListChecks, RotateCw, Wallet, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useScan } from "@/hooks/useScan";
 import { useClose } from "@/hooks/useClose";
@@ -48,13 +48,12 @@ import { AccountTable, type Sort, type SortKey } from "./AccountTable";
 import { CloseFlow } from "./CloseFlow";
 import { ResultView } from "./ResultView";
 
-type Filter = "all" | "empty" | "dust" | "protected" | "nfts" | "cnfts";
+type Filter = "all" | "empty" | "burn" | "dust" | "protected" | "nfts" | "cnfts";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "empty", label: "Empty" },
-  { key: "dust", label: "Dust" },
-  { key: "protected", label: "Protected" },
+  { key: "burn", label: "Burn" },
   { key: "nfts", label: "NFTs" },
   { key: "cnfts", label: "cNFTs" },
 ];
@@ -67,7 +66,11 @@ const matches = (a: ScannedAccount, f: Filter) =>
       ? a.kind === "nft"
       : f === "cnfts"
         ? a.kind === "cnft"
-        : f === "protected"
+        : f === "burn"
+          ? // Every token you can burn and close: dust, plus tokens kept out of the
+            // default (no price, worth $2+, LP, staking) that you can still tick by hand.
+            a.kind === "token" && a.closable && a.burn
+          : f === "protected"
           ? a.status === "protected" && a.kind === "token"
           : a.status === f;
 
@@ -104,7 +107,8 @@ export function Dashboard({ owner: ownerKey, readOnly = false }: { owner: Public
   const [balance, setBalance] = useState<number | null>(null);
 
   const result = scanState.status === "done" ? scanState.result : null;
-  const accounts = useMemo(() => result?.accounts ?? [], [result]);
+  // Frozen token accounts can't be burned or closed by anyone but the issuer: not listed.
+  const accounts = useMemo(() => (result?.accounts ?? []).filter((a) => !(a.kind === "token" && a.frozen)), [result]);
 
   // Default selection: empty, unprotected accounts only. Dust burns are opt-in.
   useEffect(() => {
@@ -131,8 +135,9 @@ export function Dashboard({ owner: ownerKey, readOnly = false }: { owner: Public
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageRows = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: accounts.length, empty: 0, dust: 0, protected: 0, nfts: 0, cnfts: 0 };
+    const c: Record<Filter, number> = { all: accounts.length, empty: 0, burn: 0, dust: 0, protected: 0, nfts: 0, cnfts: 0 };
     for (const a of accounts) {
+      if (a.kind === "token" && a.closable && a.burn) c.burn++;
       if (a.kind === "nft") c.nfts++;
       else if (a.kind === "cnft") c.cnfts++;
       else if (a.status === "empty") c.empty++;
@@ -264,33 +269,33 @@ export function Dashboard({ owner: ownerKey, readOnly = false }: { owner: Public
               label="Accounts found"
               foot={
                 <>
-                  {counts.empty.toLocaleString("en-US")} empty · {counts.dust.toLocaleString("en-US")} dust · {counts.protected.toLocaleString("en-US")} protected{counts.nfts + counts.cnfts > 0 ? ` · ${(counts.nfts + counts.cnfts).toLocaleString("en-US")} NFTs` : ""}
+                  {counts.empty.toLocaleString("en-US")} empty · {counts.burn.toLocaleString("en-US")} to burn{counts.nfts + counts.cnfts > 0 ? ` · ${(counts.nfts + counts.cnfts).toLocaleString("en-US")} NFTs` : ""}
                 </>
               }
             >
               <p className="font-mono text-32 leading-none text-hi">
-                <AnimatedNumber value={result.totals.accounts} format={(n) => Math.round(n).toLocaleString("en-US")} />
+                <AnimatedNumber value={accounts.length} format={(n) => Math.round(n).toLocaleString("en-US")} />
               </p>
             </StatCard>
           </section>
 
           {/* Empty-state messaging */}
-          {result.totals.accounts === 0 && (
+          {accounts.length === 0 && (
             <div className="mt-8 rounded-2xl border border-line bg-raised p-8 text-center">
               <p className="text-16 text-hi">This wallet has no token accounts</p>
               <p className="mt-2 text-14 text-mid">There's nothing locked in rent here. Every SPL and Token-2022 account was checked.</p>
             </div>
           )}
-          {result.totals.accounts > 0 && counts.empty + counts.dust === 0 && (
+          {accounts.length > 0 && counts.empty + counts.burn === 0 && (
             <div className="mt-8 rounded-2xl border border-line bg-raised p-6">
               <p className="text-16 text-hi">Nothing to reclaim right now</p>
               <p className="mt-2 max-w-[640px] text-14 text-mid">
-                None of this wallet's {plural(result.totals.accounts, "token account")} are both empty and safe to close. Accounts with a balance, NFTs, LP and staking tokens, and frozen accounts are left alone.
+                None of this wallet's {plural(accounts.length, "token account")} are both empty and safe to close. Accounts with a balance, NFTs, LP and staking tokens, and frozen accounts are left alone.
               </p>
             </div>
           )}
 
-          {result.totals.accounts > 0 && (
+          {accounts.length > 0 && (
             <>
               {/* Toolbar */}
               <div className="mt-12 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -315,23 +320,6 @@ export function Dashboard({ owner: ownerKey, readOnly = false }: { owner: Public
                   <Button size="sm" variant="ghost" disabled={busy || counts.empty === 0} onClick={() => setSelected(new Set(accounts.filter((a) => a.status === "empty").map((a) => a.address)))}>
                     Select all empty
                   </Button>
-                  {counts.dust > 0 && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() =>
-                        setSelected((prev) => {
-                          const next = new Set(prev);
-                          for (const a of accounts) if (a.status === "dust") next.add(a.address);
-                          return next;
-                        })
-                      }
-                    >
-                      <Flame size={14} strokeWidth={1.75} className="text-warn" aria-hidden />
-                      Add dust
-                    </Button>
-                  )}
                   <Button size="sm" variant="ghost" disabled={busy || selected.size === 0} onClick={() => setSelected(new Set())}>
                     Clear
                   </Button>
@@ -380,7 +368,7 @@ export function Dashboard({ owner: ownerKey, readOnly = false }: { owner: Public
 
       {/* Sticky action bar */}
       <AnimatePresence>
-        {result && counts.empty + counts.dust > 0 && (
+        {result && counts.empty + counts.burn > 0 && (
           <motion.div
             initial={{ y: 120, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -399,7 +387,7 @@ export function Dashboard({ owner: ownerKey, readOnly = false }: { owner: Public
                 </p>
                 <p className="mt-0.5 truncate text-12 text-meta tnum">
                   {plural(selection.closable, "account")}
-                  {selection.burns > 0 && <span className="text-warn"> · burns {selection.burns} dust {selection.burns === 1 ? "balance" : "balances"}</span>}
+                  {selection.burns > 0 && <span className="text-warn"> · burns {selection.burns} {selection.burns === 1 ? "token" : "tokens"}</span>}
                   {insufficientSol && <span className="text-warn"> · add 0.00001 SOL for network fees</span>}
                   {readOnly && " · read-only preview"}
                 </p>
