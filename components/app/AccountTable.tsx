@@ -5,10 +5,10 @@
  * an enabled checkbox; everything else shows why it is untouchable.
  */
 import { motion, useReducedMotion } from "framer-motion";
-import { ArrowDown, ArrowUp, ExternalLink } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, Gem, Snowflake } from "lucide-react";
 import type { ScannedAccount } from "@/lib/scan";
 import { formatAmount, formatSol, formatUsd, shortAddress } from "@/lib/format";
-import { solscanAccount } from "@/lib/config";
+import { VALUE_THRESHOLD_USD, solscanAccount } from "@/lib/config";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { TokenLogo } from "@/components/ui/TokenLogo";
 
@@ -102,13 +102,17 @@ export function AccountTable({ rows, selected, onToggle, onTogglePage, sort, onS
             {rows.map((a, i) => {
               const isSelected = selected.has(a.address);
               const label = a.symbol || shortAddress(a.mint);
+              // Frozen by the token issuer (pNFTs are frozen by design and are not shown as such).
+              const frozen = a.frozen && a.kind === "token";
+              // Worth $2 or more: marked and tinted so it is never burned by accident.
+              const valuable = a.kind === "token" && (a.valueUsd ?? 0) >= VALUE_THRESHOLD_USD;
               return (
                 <motion.tr
                   key={`${animationKey}-${a.address}`}
                   initial={reduce ? false : { opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: Math.min(i, 30) * 0.025 }}
-                  className={`border-b border-line last:border-b-0 transition-colors ${isSelected ? "bg-[rgb(100_149_237/0.07)]" : "hover:bg-overlay/60"}`}
+                  className={`border-b border-line last:border-b-0 transition-colors ${isSelected ? "bg-[rgb(100_149_237/0.07)]" : frozen ? "bg-frozen/[0.06] hover:bg-frozen/10" : valuable ? "bg-valuable/[0.07] hover:bg-valuable/[0.11]" : "hover:bg-overlay/60"}`}
                 >
                   <td className="relative h-12 w-12 pl-4 pr-1">
                     <motion.span
@@ -129,11 +133,39 @@ export function AccountTable({ rows, selected, onToggle, onTogglePage, sort, onS
                   </td>
                   <td className="px-3 py-1.5">
                     <div className="flex min-w-0 items-center gap-3">
-                      <TokenLogo src={a.logo} label={label} />
+                      <span className="relative shrink-0">
+                        <TokenLogo src={a.logo} label={label} />
+                        {frozen && (
+                          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-frozen text-[var(--bg-base)] ring-2 ring-[var(--bg-raised)]" aria-hidden>
+                            <Snowflake size={10} strokeWidth={2.5} />
+                          </span>
+                        )}
+                      </span>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-hi">{label}</span>
-                          {a.program === "token2022" && <span className="font-mono text-12 text-meta">2022</span>}
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className={`max-w-[150px] truncate sm:max-w-[260px] ${frozen ? "text-mid" : "text-hi"}`} title={a.name || label}>
+                            {label}
+                          </span>
+                          {a.program === "token2022" && <span className="shrink-0 font-mono text-12 text-meta">2022</span>}
+                          {a.kind === "pump" && (
+                            <span className="shrink-0 font-mono text-12 text-meta" title="Reward account created by pump.fun on your first trade. Closed through pump.fun's own program; pump.fun re-creates it on your next trade there.">
+                              reward account
+                            </span>
+                          )}
+                          {valuable && (
+                            <span
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-valuable/40 bg-valuable/10 px-2 py-0.5 text-[11px] font-medium tracking-wide text-valuable uppercase"
+                              title={`Worth about ${formatUsd(a.valueUsd)}. Burning it destroys that value.`}
+                            >
+                              <Gem size={10} strokeWidth={2.25} aria-hidden />${VALUE_THRESHOLD_USD}+
+                            </span>
+                          )}
+                          {frozen && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-frozen/40 bg-frozen/10 px-2 py-0.5 text-[11px] font-medium tracking-wide text-frozen uppercase">
+                              <Snowflake size={10} strokeWidth={2.25} aria-hidden />
+                              Frozen
+                            </span>
+                          )}
                         </div>
                         <a
                           href={solscanAccount(a.address)}
@@ -153,11 +185,11 @@ export function AccountTable({ rows, selected, onToggle, onTogglePage, sort, onS
                   </td>
                   <td className="hidden px-3 text-right font-mono text-mid tnum md:table-cell">{formatAmount(a.uiAmount)}</td>
                   <td className="hidden px-3 text-right font-mono text-mid tnum md:table-cell">
-                    {a.status === "empty" ? <span className="text-meta">—</span> : formatUsd(a.valueUsd)}
+                    {a.status === "empty" ? <span className="text-meta">—</span> : <span className={valuable ? "font-medium text-valuable" : undefined}>{formatUsd(a.valueUsd)}</span>}
                   </td>
                   <td className={`px-3 text-right font-mono tnum ${a.closable ? "text-hi" : "text-meta"}`}>{formatSol(a.lamports, 5)}</td>
                   <td className="hidden px-3 pr-4 sm:table-cell">
-                    <StatusBadge status={a.status} />
+                    <StatusBadge status={a.status} frozen={frozen} closable={a.closable} />
                     {a.status !== "empty" && a.reasons[0] && (
                       <p className="max-w-[220px] truncate text-12 text-meta" title={a.reasons.join(" · ")}>
                         {a.reasons[0]}
