@@ -27,9 +27,16 @@ export const LIMITS = {
   checkImage: { name: "check-image", max: 40, windowSec: 60 },
 } satisfies Record<string, Limit>;
 
+/**
+ * The caller's IP. Netlify sets x-nf-client-connection-ip itself (a client
+ * can't fake it); the first X-Forwarded-For entry can be set by anyone, so it
+ * is only a fallback for other hosts and local development.
+ */
 function clientIp(req: Request): string {
-  const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return fwd || req.headers.get("x-real-ip") || "unknown";
+  const netlify = req.headers.get("x-nf-client-connection-ip")?.trim();
+  if (netlify) return netlify;
+  const fwd = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return req.headers.get("x-real-ip") || fwd || "unknown";
 }
 
 const SALT = process.env.RATE_LIMIT_SALT ?? process.env.SUPABASE_URL ?? "solcleanup";
