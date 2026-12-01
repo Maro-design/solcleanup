@@ -29,7 +29,7 @@ export const FAQ_ITEMS: FaqItem[] = [
   },
   {
     q: "Why are some empty accounts marked protected?",
-    a: "Empty accounts are still protected if they belong to an NFT, LP or liquid staking mint, are frozen, have a close authority other than you, or hold withheld Token-2022 fees. We'd rather leave a few lamports behind than close something unusual.",
+    a: "Empty accounts are still protected if they belong to an NFT, LP or liquid staking mint, are frozen, have a close authority other than you, or hold a confidential Token-2022 balance. Token-2022 accounts holding withheld transfer fees can be closed: those fees belong to the token's issuer, so they are first moved to the token's mint, then the account closes. We'd rather leave a few lamports behind than close something unusual.",
   },
   {
     q: "What happens if a transaction fails?",
