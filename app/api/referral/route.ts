@@ -13,6 +13,7 @@ import { ed25519 } from "@noble/curves/ed25519";
 import { db } from "@/lib/server/db";
 import { LIMITS, rateLimit } from "@/lib/server/rateLimit";
 import { REFERRAL_CODE_RE, referralCodeMessage } from "@/lib/config";
+import { SITE_URL } from "@/lib/site";
 
 /** Codes nobody may claim, so no one can pose as the service. */
 const RESERVED = new Set(["solcleanup", "sol-cleanup", "admin", "support", "official", "team", "help", "rewards", "referral"]);
@@ -99,8 +100,13 @@ export async function PUT(req: Request) {
   const limited = await rateLimit(req, LIMITS.referralRename);
   if (limited) return limited;
   const body = (await req.json().catch(() => null)) as { domain?: unknown; wallet?: unknown; code?: unknown; issuedAt?: unknown; signature?: unknown } | null;
-  // The signed message must name this site, as seen by the server.
-  const host = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim() ?? "";
+  // The signed message must name this site. In production that's the canonical
+  // domain, never a request header (headers can be set by the caller, which
+  // would let a signature collected by a look-alike site pass).
+  const host =
+    process.env.NODE_ENV === "production"
+      ? new URL(SITE_URL).host
+      : ((req.headers.get("host") ?? "").split(",")[0]?.trim() ?? "");
   if (typeof body?.domain !== "string" || !host || body.domain !== host) {
     return NextResponse.json({ error: "This signature was made for a different website" }, { status: 401 });
   }
