@@ -50,9 +50,9 @@ export const WALLET_WARNING_APPEAL_URL = "https://github.com/blowfishxyz/blockli
  * Max "close slots" per transaction. Wallets (Phantom among them) may append
  * their own security instructions before signing, and a transaction packed
  * close to the 1232-byte or compute limit leaves them no room, which triggers
- * a warning. Measured on mainnet accounts, worst case (referral on, so two fee
- * transfers): 15 empty closes = 967 bytes, leaving 265 bytes free. 22, the old
- * value, came to 1,240 bytes and only fit because batches are also split by size.
+ * a warning. This is only the upper cap: batches are also split by size so
+ * Phantom's guard instructions fit (WALLET_GUARD_* below), which in practice
+ * means about 12 empty closes per transaction.
  */
 export const MAX_CLOSES_PER_TX = 15;
 
@@ -70,6 +70,17 @@ export const BURN_SLOT_COST = 3;
  * even with NFT burns, whose Token Metadata instruction is much larger than a close.
  */
 export const TX_BYTES_HEADROOM = 256;
+
+/**
+ * Phantom adds Lighthouse guard instructions (program L2TExM…) before signing:
+ * one ~20-byte assertion per account the transaction closes, one ~26-byte
+ * assertion on the wallet, and the Lighthouse program key (32 bytes). Seen on
+ * mainnet: 4 closes got 5 assertions (+142 bytes). When they don't fit in 1232
+ * bytes Phantom can't guard the transaction and blocks it as "could be
+ * malicious". So the room left grows with the number of accounts closed.
+ */
+export const WALLET_GUARD_BASE_BYTES = 96;
+export const WALLET_GUARD_BYTES_PER_CLOSE = 24;
 
 /**
  * Accounts holding a token worth at least this much (USD) are protected and
@@ -107,6 +118,12 @@ export const PRIORITY_FEE_PERCENTILE = 0.75;
  */
 export const CU_PADDING_RATIO = 1.15;
 export const CU_PADDING_FLAT = 20_000;
+/**
+ * Extra units per closed account for Phantom's Lighthouse guards, which run
+ * inside our limit. Measured on mainnet: ~1,500 units per guard, one guard per
+ * closed account plus one for the wallet (5 guards = 7,470 units).
+ */
+export const CU_PADDING_PER_CLOSE = 2_000;
 /** Used only while simulating to measure real consumption. */
 export const CU_SIMULATION_LIMIT = 1_400_000;
 
