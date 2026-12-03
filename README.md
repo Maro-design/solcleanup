@@ -47,12 +47,17 @@ policy is in [SECURITY.md](SECURITY.md).
 ## Transaction anatomy
 
 Accounts are grouped into v0 transactions of up to 15 "slots" (an empty
-account uses 1, an account that is burned first uses 3), and no transaction
-is larger than 976 bytes: 256 bytes under the 1,232-byte limit stay free for
-security instructions a wallet may add before signing. Each transaction contains:
+account uses 1, an account that is burned first uses 3). Each transaction
+leaves room under the 1,232-byte limit for the security instructions a wallet
+adds before signing: at least 256 bytes, and more as the batch grows, because
+Phantom adds one Lighthouse guard per account closed (96 bytes plus 24 per
+closed account). Without that room Phantom blocks the request as "could be
+malicious". In practice that is about 12 empty accounts per transaction. Each
+transaction contains:
 
 1. `ComputeBudget.setComputeUnitLimit`: the simulated units, padded by 15%
-   plus 20,000 units of room for wallet-added instructions.
+   plus 20,000 units and 2,000 per closed account of room for the guard
+   instructions a wallet adds (Phantom's Lighthouse uses ~1,500 each).
 2. `ComputeBudget.setComputeUnitPrice`: the RPC's "high" priority-fee
    estimate when it offers one (Helius), otherwise the 75th percentile of
    recent prioritization fees, clamped to 10,000–500,000 micro-lamports.
