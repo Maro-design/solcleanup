@@ -258,7 +258,7 @@ export function DocsView() {
               one under Solana&apos;s 1,232-byte limit. Every transaction contains, in order:
             </p>
             <Code label="One transaction">
-              {`1  ComputeBudget  setComputeUnitLimit   simulated units × 1.15 + 2,000
+              {`1  ComputeBudget  setComputeUnitLimit   simulated units × 1.15 + 20,000 + 2,000 per closed account
 2  ComputeBudget  setComputeUnitPrice   RPC "high" estimate, else p${Math.round(PRIORITY_FEE_PERCENTILE * 100)} of recent fees, ${PRIORITY_FEE_MIN.toLocaleString("en-US")}–${PRIORITY_FEE_MAX.toLocaleString("en-US")} µ-lamports
 3… Token          burnChecked           dust only: exactly the scanned balance
    Token-2022     harvestWithheld…      only if it holds withheld transfer fees (not yours) → the mint
