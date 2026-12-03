@@ -31,6 +31,7 @@ import { createBurnCheckedInstruction, createCloseAccountInstruction, createHarv
 import {
   BURN_SLOT_COST,
   CU_PADDING_FLAT,
+  CU_PADDING_PER_CLOSE,
   CU_PADDING_RATIO,
   CU_SIMULATION_LIMIT,
   FEE_BPS,
@@ -43,6 +44,8 @@ import {
   PRIORITY_FEE_PERCENTILE,
   TOKEN_PROGRAM_ID,
   TX_BYTES_HEADROOM,
+  WALLET_GUARD_BASE_BYTES,
+  WALLET_GUARD_BYTES_PER_CLOSE,
   VALUE_THRESHOLD_USD,
 } from "./config";
 import { decodeError, isUserRejection } from "./errors";
@@ -134,8 +137,13 @@ const slotCost = (a: ScannedAccount) =>
     ? 2
     : a.kind === "token" ? (a.burn ? BURN_SLOT_COST + (a.harvest ? 1 : 0) : a.harvest ? 2 : 1) : BURN_SLOT_COST;
 const MAX_TX_BYTES = 1232;
-/** Largest transaction we build: the hard limit minus room for wallet-added instructions. */
-const TX_BYTE_BUDGET = MAX_TX_BYTES - TX_BYTES_HEADROOM;
+/**
+ * Largest transaction we build for these accounts: the hard limit minus room for
+ * the guard instructions the wallet adds, which grow with each account closed.
+ */
+const txByteBudget = (slice: ScannedAccount[]): number =>
+  MAX_TX_BYTES -
+  Math.max(TX_BYTES_HEADROOM, WALLET_GUARD_BASE_BYTES + WALLET_GUARD_BYTES_PER_CLOSE * rentSources(slice).length);
 const DUMMY_BLOCKHASH = "11111111111111111111111111111111";
 
 const toBatch = (slice: ScannedAccount[], index: number, referrer?: string): Batch =>
@@ -153,8 +161,9 @@ function txSize(owner: PublicKey, slice: ScannedAccount[], referrer?: string): n
 
 /**
  * Split selected accounts into transactions: at most MAX_CLOSES_PER_TX slots
- * (burns cost more) and, when the owner is known, never over 1232 bytes minus
- * TX_BYTES_HEADROOM (an account too large for that on its own still goes alone).
+ * (burns cost more) and, when the owner is known, never over txByteBudget, so
+ * the wallet's guard instructions still fit (an account too large for that on
+ * its own still goes alone).
  * Without an owner (UI estimates) only the slot cap applies.
  */
 export function makeBatches(accounts: ScannedAccount[], owner?: PublicKey, referrer?: string): Batch[] {
@@ -164,7 +173,8 @@ export function makeBatches(accounts: ScannedAccount[], owner?: PublicKey, refer
   let used = 0;
   for (const a of closable) {
     const tooMany = used + slotCost(a) > MAX_CLOSES_PER_TX;
-    const tooBig = owner !== undefined && current.length > 0 && txSize(owner, [...current, a], referrer) > TX_BYTE_BUDGET;
+    const next = [...current, a];
+    const tooBig = owner !== undefined && current.length > 0 && txSize(owner, next, referrer) > txByteBudget(next);
     if ((tooMany || tooBig) && current.length > 0) {
       groups.push(current);
       current = [];
@@ -340,10 +350,10 @@ function rentSources(accounts: ScannedAccount[]): { address: string; lamports: n
   });
 }
 
-const padUnits = (units: number | null, accounts: number): number =>
+const padUnits = (units: number | null, accounts: number, closed: number): number =>
   units === null
-    ? 10_000 + accounts * 4_000 // conservative fallback if the RPC omits unitsConsumed
-    : Math.ceil(units * CU_PADDING_RATIO) + CU_PADDING_FLAT;
+    ? 10_000 + accounts * 4_000 + closed * CU_PADDING_PER_CLOSE // conservative fallback if the RPC omits unitsConsumed
+    : Math.ceil(units * CU_PADDING_RATIO) + CU_PADDING_FLAT + closed * CU_PADDING_PER_CLOSE;
 
 /**
  * Build and simulate every batch. Failed simulations are kept in the plan with
@@ -406,7 +416,7 @@ export async function planClose(
       result.error =
         "SolCleanup's fee wallet isn't set up yet, so this can't go through right now. Please try again later";
     }
-    const cu = padUnits(result.unitsConsumed, batch.accounts.length);
+    const cu = padUnits(result.unitsConsumed, batch.accounts.length, rentSources(batch.accounts).length);
     simulated.push({
       ...batch,
       computeUnitLimit: cu,
