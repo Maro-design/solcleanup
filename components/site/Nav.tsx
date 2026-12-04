@@ -18,11 +18,14 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { DISCORD_URL, X_URL } from "@/lib/config";
 import { DiscordIcon, XIcon } from "@/components/ui/SocialIcons";
 import { useTheme } from "@/lib/theme";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 
 /** One page per topic; the pill marks the page you are on. */
 /** Shown only while a wallet is connected. */
 const APP_PAGE: GooeyNavItem = { label: "App", href: "/app" };
 const PORTFOLIO_PAGE: GooeyNavItem = { label: "Portfolio", href: "/portfolio" };
+/** Shown only while an admin wallet is connected. */
+const ADMIN_PAGE: GooeyNavItem = { label: "Admin", href: "/control-room" };
 
 const PAGES: GooeyNavItem[] = [
   { label: "Home", href: "/" },
@@ -39,10 +42,10 @@ const SOCIAL = [
   { label: "Discord", href: DISCORD_URL, Icon: DiscordIcon },
 ].filter((s) => s.href);
 
-function pagesFor(connected: boolean): GooeyNavItem[] {
+function pagesFor(connected: boolean, admin: boolean): GooeyNavItem[] {
   if (!connected) return PAGES;
   const [home, ...rest] = PAGES;
-  return [home!, APP_PAGE, ...rest, PORTFOLIO_PAGE];
+  return [home!, APP_PAGE, ...rest, PORTFOLIO_PAGE, ...(admin ? [ADMIN_PAGE] : [])];
 }
 
 function pageIndex(pages: GooeyNavItem[], pathname: string): number {
@@ -83,7 +86,8 @@ export function Nav() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const { publicKey } = useWallet();
-  const pages = useMemo(() => pagesFor(!!publicKey), [publicKey]);
+  const isAdmin = useIsAdmin();
+  const pages = useMemo(() => pagesFor(!!publicKey, isAdmin), [publicKey, isAdmin]);
   const [active, setActive] = useState(() => pageIndex(pages, pathname));
   /** The page a click is taking us to, until the route actually changes. */
   const [pending, setPending] = useState<string | null>(null);
