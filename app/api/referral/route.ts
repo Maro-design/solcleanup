@@ -12,6 +12,7 @@ import { PublicKey } from "@solana/web3.js";
 import { ed25519 } from "@noble/curves/ed25519";
 import { db } from "@/lib/server/db";
 import { LIMITS, rateLimit } from "@/lib/server/rateLimit";
+import { logSecurityEvent } from "@/lib/server/security";
 import { REFERRAL_CODE_RE, referralCodeMessage } from "@/lib/config";
 import { SITE_URL } from "@/lib/site";
 
@@ -108,6 +109,7 @@ export async function PUT(req: Request) {
       ? new URL(SITE_URL).host
       : ((req.headers.get("host") ?? "").split(",")[0]?.trim() ?? "");
   if (typeof body?.domain !== "string" || !host || body.domain !== host) {
+    await logSecurityEvent(req, "spoof", 35, `tried to rename a referral code with a signature made for another site (${String(body?.domain ?? "none").slice(0, 60)})`);
     return NextResponse.json({ error: "This signature was made for a different website" }, { status: 401 });
   }
   const domain = body.domain;
@@ -131,7 +133,10 @@ export async function PUT(req: Request) {
   } catch {
     ok = false;
   }
-  if (!ok) return NextResponse.json({ error: "Signature doesn't match this wallet" }, { status: 401 });
+  if (!ok) {
+    await logSecurityEvent(req, "spoof", 30, "tried to rename someone else's referral code with a wrong signature");
+    return NextResponse.json({ error: "Signature doesn't match this wallet" }, { status: 401 });
+  }
 
   const taken = await client.from("referrers").select("wallet").eq("code", code).maybeSingle();
   if (taken.data && taken.data.wallet !== w) return NextResponse.json({ error: "That code is taken" }, { status: 409 });
