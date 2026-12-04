@@ -6,7 +6,12 @@
  */
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { clientIp as ipFromHeaders } from "@/lib/security/detect";
 import { db } from "./db";
+import { logSecurityEvent } from "./security";
+
+const clientIp = (req: Request) => ipFromHeaders(req.headers);
+
 
 export interface Limit {
   /** Route label, part of the key. */
@@ -25,19 +30,9 @@ export const LIMITS = {
   claims: { name: "claims", max: 30, windowSec: 60 },
   checkPage: { name: "check-page", max: 20, windowSec: 60 },
   checkImage: { name: "check-image", max: 40, windowSec: 60 },
+  adminLogin: { name: "admin-login", max: 10, windowSec: 600 },
+  adminCheck: { name: "admin-check", max: 30, windowSec: 60 },
 } satisfies Record<string, Limit>;
-
-/**
- * The caller's IP. Netlify sets x-nf-client-connection-ip itself (a client
- * can't fake it); the first X-Forwarded-For entry can be set by anyone, so it
- * is only a fallback for other hosts and local development.
- */
-function clientIp(req: Request): string {
-  const netlify = req.headers.get("x-nf-client-connection-ip")?.trim();
-  if (netlify) return netlify;
-  const fwd = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  return req.headers.get("x-real-ip") || fwd || "unknown";
-}
 
 const SALT = process.env.RATE_LIMIT_SALT ?? process.env.SUPABASE_URL ?? "solcleanup";
 const keyFor = (req: Request, limit: Limit) =>
@@ -69,6 +64,7 @@ export async function rateLimit(req: Request, limit: Limit): Promise<NextRespons
     allowed = memoryHit(key, limit);
   }
   if (allowed) return null;
+  void logSecurityEvent(req, "rate_limit", 6, `went over the ${limit.name} limit (${limit.max} requests per ${limit.windowSec}s)`);
   return NextResponse.json(
     { error: "Too many requests. Wait a minute and try again" },
     { status: 429, headers: { "retry-after": String(limit.windowSec) } },
