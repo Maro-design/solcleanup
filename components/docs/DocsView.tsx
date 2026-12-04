@@ -296,7 +296,9 @@ n  System         transfer              your wallet → fee wallet`}
               {[
                 "RPC requests for your accounts go to the configured Solana RPC.",
                 "Price and token-name lookups send only public mint addresses to Jupiter, never your wallet address.",
-                "No analytics, no backend and no storage of wallet contents.",
+                "No analytics on wallet contents and no storage of what you hold.",
+                "Each page view is counted anonymously: only the page section and the country and city your connection comes from. No IP address, no cookie, no wallet. Browsers with Do Not Track or Global Privacy Control on are not counted.",
+                "Requests that look like attacks (SQL injection, scans for hidden files, fake claims) are logged with their IP address for 30 days so they can be blocked.",
               ].map((t) => (
                 <li key={t} className="flex gap-3">
                   <EyeOff size={18} strokeWidth={1.75} className="mt-1 shrink-0 text-accent-ink" aria-hidden />
