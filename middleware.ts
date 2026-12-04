@@ -1,9 +1,16 @@
 /**
- * Only for /check/<address>: a malformed address gets a real 404 status before
- * the page starts streaming (once streaming starts, the status is fixed at 200).
- * The page validates again with PublicKey.
+ * Runs before every page and API request (not static files):
+ *   1. Banned IPs get a 403.
+ *   2. Requests that look like attacks (SQL injection, XSS, path traversal,
+ *      hacking tools) get a 403 and are logged; scans for files this site
+ *      doesn't have (/.env, /wp-admin…) are logged and 404 as usual.
+ *   3. /check/<address>: a malformed address gets a real 404 status before
+ *      the page starts streaming (once streaming starts, the status is fixed
+ *      at 200). The page validates again with PublicKey.
  */
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { clientIp, geoFromHeaders, inspectRequest } from "@/lib/security/detect";
+import { isBanned, logEventEdge } from "@/lib/security/edgeDb";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
@@ -29,10 +36,49 @@ function isPublicKey(s: string): boolean {
   return bytes.length + zeros === 32;
 }
 
-export function middleware(req: NextRequest) {
-  const segment = req.nextUrl.pathname.split("/")[2] ?? "";
-  if (segment === "" || isPublicKey(decodeURIComponent(segment))) return NextResponse.next();
-  return NextResponse.rewrite(new URL("/_not-found", req.url), { status: 404 });
+const forbidden = () =>
+  new NextResponse("Forbidden", { status: 403, headers: { "content-type": "text/plain", "cache-control": "no-store" } });
+
+export async function middleware(req: NextRequest, event: NextFetchEvent) {
+  const ip = clientIp(req.headers);
+  const { pathname, search } = req.nextUrl;
+  const userAgent = req.headers.get("user-agent") ?? "";
+
+  if (ip !== "unknown" && (await isBanned(ip))) return forbidden();
+
+  const threat = inspectRequest(pathname, search, userAgent);
+  if (threat) {
+    event.waitUntil(
+      logEventEdge({
+        ip,
+        kind: threat.kind,
+        severity: threat.severity,
+        method: req.method,
+        path: `${pathname}${search}`,
+        detail: threat.detail,
+        userAgent,
+        geo: geoFromHeaders(req.headers),
+      }),
+    );
+    if (threat.block) return forbidden();
+  }
+
+  if (pathname.startsWith("/check/")) {
+    const segment = pathname.split("/")[2] ?? "";
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      /* keep raw */
+    }
+    if (segment !== "" && !isPublicKey(decoded)) {
+      return NextResponse.rewrite(new URL("/_not-found", req.url), { status: 404 });
+    }
+  }
+  return NextResponse.next();
 }
 
-export const config = { matcher: ["/check/:address"] };
+export const config = {
+  // Everything except Next's own assets and plain static files.
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|css|js|map|txt|xml|webmanifest)$).*)"],
+};
